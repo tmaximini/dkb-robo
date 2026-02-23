@@ -33,6 +33,7 @@ class TestAuthentication(unittest.TestCase):
         self.dir_path = os.path.dirname(os.path.realpath(__file__))
         self.logger = logging.getLogger("dkb_robo")
         self.auth = Authentication()
+        self.auth.captcha_token = "test_captcha_token"
         self.maxDiff = None
 
     def test_001_init(self):
@@ -151,6 +152,35 @@ class TestAuthentication(unittest.TestCase):
             str(err.exception),
         )
         self.assertFalse(self.auth.token_dic)
+
+    def test_010a_token_get_with_captcha(self):
+        """test _token_get() includes captcha_token in POST data"""
+        self.auth.dkb_user = "dkb_user"
+        self.auth.dkb_password = "dkb_password"
+        self.auth.captcha_token = "test_captcha_token"
+        self.auth.client = Mock()
+        self.auth.client.post.return_value.status_code = 200
+        self.auth.client.post.return_value.json.return_value = {"foo": "bar"}
+        self.auth._token_get()
+        call_args = self.auth.client.post.call_args
+        self.assertIn("captcha_token", call_args.kwargs.get("data", call_args[1].get("data", {})))
+        self.assertEqual(
+            call_args.kwargs.get("data", call_args[1].get("data", {}))["captcha_token"],
+            "test_captcha_token",
+        )
+
+    def test_010b_token_get_without_captcha(self):
+        """test _token_get() does not include captcha_token when None"""
+        self.auth.dkb_user = "dkb_user"
+        self.auth.dkb_password = "dkb_password"
+        self.auth.captcha_token = None
+        self.auth.client = Mock()
+        self.auth.client.post.return_value.status_code = 200
+        self.auth.client.post.return_value.json.return_value = {"foo": "bar"}
+        self.auth._token_get()
+        call_args = self.auth.client.post.call_args
+        data = call_args.kwargs.get("data", call_args[1].get("data", {}))
+        self.assertNotIn("captcha_token", data)
 
     def test_011__mfa_get(self):
         """test _mfa_get()"""
@@ -842,6 +872,36 @@ class TestAuthentication(unittest.TestCase):
         self.assertTrue(mock_redir.called)
         self.assertTrue(mock_mfa.called)
         self.assertTrue(mock_overview.called)
+
+    @patch("dkb_robo.captcha.get_captcha_token")
+    @patch("dkb_robo.authentication.Authentication._session_new")
+    def test_047_login_auto_captcha(self, mock_sess, mock_captcha):
+        """test login() auto-fetches captcha token when not provided"""
+        mock_captcha.return_value = "auto_token"
+        self.auth.captcha_token = None
+        self.auth.token_dic = {"foo": "bar"}
+        with self.assertRaises(Exception):
+            self.auth.login()
+        self.assertTrue(mock_captcha.called)
+        self.assertEqual("auto_token", self.auth.captcha_token)
+
+    @patch("dkb_robo.authentication.Authentication._session_new")
+    def test_048_login_captcha_provided(self, mock_sess):
+        """test login() skips auto-fetch when captcha_token is provided"""
+        self.auth.captcha_token = "my_token"
+        self.auth.token_dic = {"foo": "bar"}
+        with self.assertRaises(Exception):
+            self.auth.login()
+        self.assertEqual("my_token", self.auth.captcha_token)
+
+    @patch("dkb_robo.authentication.Authentication._session_new")
+    def test_049_login_missing_seleniumbase(self, mock_sess):
+        """test login() raises DKBRoboError when seleniumbase not installed"""
+        self.auth.captcha_token = None
+        with patch.dict("sys.modules", {"dkb_robo.captcha": None}):
+            with self.assertRaises(Exception) as err:
+                self.auth.login()
+            self.assertIn("seleniumbase", str(err.exception))
 
     def test_147_logout(self):
         """test logout"""

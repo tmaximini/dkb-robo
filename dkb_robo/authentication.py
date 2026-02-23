@@ -42,6 +42,7 @@ class Authentication:
         proxies: Dict[str, str] = None,
         mfa_device: int = None,
         unfiltered: bool = False,
+        captcha_token: str = None,
     ):
         """Constructor"""
         self.chip_tan = chip_tan
@@ -49,6 +50,7 @@ class Authentication:
         self.dkb_password = dkb_password
         self.proxies = proxies
         self.unfiltered = unfiltered
+        self.captcha_token = captcha_token
         if chip_tan:
             logger.info("Using to chip_tan to login")
             if chip_tan in ("qr", "chip_tan_qr"):
@@ -344,6 +346,8 @@ class Authentication:
             "password": self.dkb_password,
             "sca_type": "web-login",
         }
+        if self.captcha_token:
+            data_dic["captcha_token"] = self.captcha_token
         response = self.client.post(self.base_url + "/token", data=data_dic)
         if response.status_code == 200:
             self.token_dic = response.json()
@@ -378,6 +382,19 @@ class Authentication:
 
         # create new session
         self.client = self._session_new()
+
+        # auto-fetch captcha token if not provided
+        if not self.captcha_token:
+            try:
+                from dkb_robo.captcha import get_captcha_token
+
+                logger.info("No captcha token provided, auto-solving via browser...")
+                self.captcha_token = get_captcha_token()
+            except ImportError:
+                raise DKBRoboError(
+                    "Captcha token required but seleniumbase is not installed. "
+                    "Install it with: pip install dkb_robo[selenium]"
+                )
 
         # get token for 1fa
         self._token_get()
